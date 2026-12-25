@@ -1,196 +1,198 @@
 # 🎯 Entity Attribute Value (EAV) / Dynamic Table Structure (DTS)
 
+Küçük tanım tablolarınızı tek tek açmak yerine üç tabloda toplayan bir SQL Server yapısı.
+
+![Küçük tabloların üç tabloda toplanması](docs/images/kucuk-tablolar.gif)
+
 ## 📚 İçindekiler
-- [Genel Bakış](#-genel-bakış)
-- [Ne İşe Yarar? — Neden Kullanmalıyım?](#-ne-işe-yarar-—-neden-kullanmalıyım)
-- [Mimari Yapı](#-mimari-yapı)
-- [Kurulum](#-kurulum)
-- [Kullanım Örnekleri](#-kullanım-örnekleri)
-- [Örnek Senaryolar](#örnek-senaryolar)
-- [API Referansı](#api-referansı)
-- [Performans Optimizasyonları](#performans-optimizasyonları)
+- [Neden kullanmalıyım?](#neden-kullanmalıyım)
+- [Hangi tablolar uygun?](#hangi-tablolar-uygun)
+- [Mimari yapı](#mimari-yapı)
+- [Kurulum](#kurulum)
+- [Kullanım](#kullanım)
+- [Veri sorgulama](#veri-sorgulama)
+- [Prosedürler](#prosedürler)
+- [Performans](#performans)
+- [Yazılar](#yazılar)
 - [Lisans](#lisans)
-- 
 
-## 🎯 Genel Bakış
+## Neden kullanmalıyım?
 
-DynamicTable yapısı, geleneksel veritabanı tasarımının esnek olmayan yapısını aşmak için geliştirilmiş bir modeldir. 
-Bu yapı, dinamik olarak yeni özellikler ekleyebilmenize ve farklı veri tiplerini yönetebilmenize olanak sağlar.
+İptal nedenleri, kargo tipleri, para birimleri, roller, ayarlar… Her birinde birkaç yüz satır bile yoktur, yine de her biri ayrı tablo, ayrı script ve ayrı ekran ister. DynamicTable yapısında hepsi aynı üç tabloda durur. Yeni bir tablo ya da kolon eklemek için şemaya dokunmazsınız.
 
-Az miktarda veri saklayacağınız tüm tablolar için DynamicTable yapısını kullanabilirsiniz. Veri tabanınızda çok sayıda tablo olmasındansa, DynamicTable yapısını kullanarak daha az tablo sayısı ile çalışabilirsiniz. Yönetim kolaylığı ve performans için DynamicTable yapısı, mimarisi doğru kurulduğu sürece başarılı çalışmaktadır.
+Aynı veriyi 500 ayrı tabloda ve tek EAV yapısında tutup karşılaştırdık:
 
-## ❓ Ne İşe Yarar? — Neden Kullanmalıyım?
+![500 tablo ile EAV karşılaştırması](docs/images/veritabani-yuku.png)
 
-Az miktarda veri tutacak tablolara ihtiyacınız vardır ve bu veriler için devamlı küçük küçük tablolar oluşturmak, veritabanı tarafında dağıtık ve yönetilemez durumlar oluşturabilir.
+| | Klasik tablo | DynamicTable |
+|---|---|---|
+| Yeni tablo veya kolon | `CREATE TABLE`, `ALTER TABLE` | Prosedür çağrısı |
+| Sorgu | Doğrudan SQL | Prosedür veya pivot sorgusu |
+| Foreign key | Verilebilir | EAV'deki kayda verilemez |
+| Büyük veride filtre | Hızlı | Yavaş |
 
-DynamicTable yapısı, 3 tablo ile verilerin tutulabilmesini sağlamaktadır.
+## Hangi tablolar uygun?
 
-Dinamik bir şekilde tablo ve tablolara kolon eklememizi sağlar. Bu da client tarafından geliştirmeye ihtiyaç duymadan Tablo ve Kolonlarının eklenmesini sağlatır.
+Durum kodları, nedenler, tipler, ayarlar, dinamik form alanları ve kullanıcının kendi tanımladığı listeler için uygundur. Büyüyecek ve sık filtrelenecek tabloları klasik yapıda bırakın.
 
-### 📊 Geleneksel vs DynamicTable Karşılaştırması
+![Bu tablo EAV'ye girer mi?](docs/images/hangi-tablo.png)
 
-![Karşılaştırma](docs/images/comparison.png)
+## Mimari yapı
 
-### Geleneksel vs DynamicTable Karşılaştırması
-
-#### Geleneksel Yaklaşım
-- ✅ Basit ve anlaşılır yapı
-- ✅ Doğrudan SQL sorguları
-- ❌ Schema değişiklikleri zor
-- ❌ Yeni özellikler için ALTER TABLE gerekir
-
-#### DynamicTable Yaklaşım
-- ✅ Esnek ve genişletilebilir yapı
-- ✅ Yeni özellikler dinamik olarak eklenebilir
-- ✅ Schema değişikliği gerektirmez
-- ❌ Daha karmaşık sorgular
-- ❌ Performans optimizasyonu gerektirir
-
-## 🏗 Mimari Yapı
-
-### Tablolar ve İlişkiler:
+| Tablo | Ne tutar? | Öne çıkan kolonlar |
+|---|---|---|
+| `DynamicTable` | Tablo adları | `TableId`, `TableName`, `IsActive`, `CreateDate`, `UpdateDate` |
+| `DynamicColumn` | Kolon tanımları | `ColumnId`, `TableId`, `ColumnName`, `ColumnType`, `IsRequired`, `Description` |
+| `DynamicValue` | Bütün değerler | `ValueId`, `TableId`, `ColumnId`, `RowId`, `StringValue`, `IntegerValue`, `DecimalValue`, `DateValue` |
 
 ![Mimari](docs/images/eav_schema.png)
 
-#### 1. DynamicTable
-- TableId (PK)
-- TableName
-- IsActive
-- CreatedDate
-- ModifiedDate
+## Kurulum
 
-#### 2. DynamicColumn
-- ColumnId (PK)
-- ColumnName
-- ColumnType
-- IsRequired
-- Description
+Prosedürler `TRIM` ve `CREATE OR ALTER` kullandığı için SQL Server 2017 veya üzeri gerekir.
 
-#### 3. DynamicValue
-- ValueId (PK)
-- TableId (FK)
-- ColumnId (FK)
-- StringValue
-- IntegerValue
-- DecimalValue
-- DateValue
+1. `scripts/create_database.sql` dosyasını çalıştırın. `EAV` veritabanını, tabloları, indeksleri ve trigger'ları oluşturur.
+2. `EAV` veritabanı seçiliyken `procedures` klasöründeki dosyaları çalıştırın:
+   - `sp_CreateDynamicTable.sql`
+   - `sp_AddDynamicColumn.sql`
+   - `sp_AddDynamicValue.sql`
+   - `sp_GetDynamicData.sql`
+   - `sp_GetTableDesign.sql`
+3. İsterseniz `sample_data` klasöründeki örnek verileri yükleyin.
 
-## 🚀 Kurulum
+### Daha önce kurduysanız
 
-1. DB ve Tabloların oluşturulması:
-- `scripts/create_database.sql`
+Aralık 2026'da `DynamicValue` tablosunun indeksi değişti. Kurulum dosyası var olan tabloya dokunmadığı için indeksi kendiniz yenileyin:
 
-2. Prosedürlerin oluşturulması:
-- Tablo içindeki verileri getiren Prosedür: `/procedures/sp_GetDynamicData.sql`
-- Tablo oluşturan Prosedür: `/procedures/sp_CreateDynamicTable.sql`
-- Kolon oluşturan Prosedür: `/procedures/sp_AddDynamicColumn.sql`
-- Veri ekleme Prosedürü: `/procedures/sp_AddDynamicValue.sql`
-- Table Design Prosedürü: `/procedures/sp_GetTableDesign.sql`
-
-3. (Opsiyonel) Örnek verileri yükleyin:
-- `sample_data/sample_data.sql`
-- `sample_data/02_categories.sql`
-- `sample_data/03_customers.sql`
-- `sample_data/04_orders.sql`
-- `sample_data/05_additional_products.sql`
-
-## 📝 Kullanım Örnekleri
-
-### 1. Yeni Bir Tablo Oluşturma
 ```sql
-EXEC sp_CreateDynamicTable 'Products'
+DROP INDEX IX_DynamicValue_TableId ON DynamicValue;
+
+CREATE INDEX IX_DynamicValue_TableId
+    ON DynamicValue(TableId, RowId, ColumnId)
+    INCLUDE (StringValue, IntegerValue, DecimalValue, DateValue, IsActive);
 ```
 
-### 2. Kolon Ekleme
+## Kullanım
+
+![Dört adımda yeni bir tablo](docs/images/kullanim.gif)
+
 ```sql
-EXEC sp_AddDynamicColumn 
+-- 1. Tabloyu aç
+EXEC sp_CreateDynamicTable 'IptalNedeni';
+
+-- 2. Kolonları ekle (STRING, INTEGER, DECIMAL, DATE)
+EXEC sp_AddDynamicColumn 'IptalNedeni', 'Kod', 'STRING', 1, N'Neden kodu';
+EXEC sp_AddDynamicColumn 'IptalNedeni', 'Aciklama', 'STRING', 1, N'Ekranda görünen metin';
+
+-- 3. Veriyi yaz
+EXEC sp_AddDynamicValue 'IptalNedeni', 'Kod', 1, 'STOK_YOK';
+EXEC sp_AddDynamicValue 'IptalNedeni', 'Aciklama', 1, N'Stokta kalmadı';
+
+-- 4. Tablo gibi oku
+EXEC sp_GetDynamicData 'IptalNedeni';
+```
+
+Türkçe karakter içeren metinlerin başına `N` koyun. Koymazsanız veritabanının harf düzenine göre `ı`, `ş`, `ğ` gibi harfler değişebilir.
+
+## Veri sorgulama
+
+`@Where` ve `@OrderBy`, prosedürün içindeki sorguya eklenir. Bu yüzden kolon adını doğrudan yazamazsınız, `dc2.ColumnName` ile kolonu, `dv2` ile değerini belirtirsiniz.
+
+```sql
+-- Fiyatı 5000'den büyük ürünler
+EXEC sp_GetDynamicData
     @TableName = 'Products',
-    @ColumnName = 'ProductName',
-    @ColumnType = 'STRING',
-    @IsRequired = 1,
-    @Description = 'Ürün adı'
-```
+    @Where = 'dc2.ColumnName = ''Price'' AND dv2.DecimalValue > 5000';
 
-### 3. Veri Ekleme
-```sql
-EXEC sp_AddDynamicValue 
+-- Stoğu 50'den az ürünler, ada göre sıralı
+EXEC sp_GetDynamicData
     @TableName = 'Products',
-    @ColumnName = 'ProductName',
-    @RowId = 1,
-    @Value = 'MacBook Pro'
+    @Where = 'dc2.ColumnName = ''Stock'' AND dv2.IntegerValue < 50',
+    @OrderBy = 'MAX(CASE WHEN dc.ColumnName = ''ProductName'' THEN dv.StringValue END)';
+
+-- Apple ürünleri, pahalıdan ucuza
+EXEC sp_GetDynamicData
+    @TableName = 'Products',
+    @Where = 'dc2.ColumnName = ''Brand'' AND dv2.StringValue = ''Apple''',
+    @OrderBy = 'MAX(CASE WHEN dc.ColumnName = ''Price'' THEN dv.DecimalValue END) DESC';
 ```
 
-### 4. Veri Sorgulama
+`@Where` tek bir özelliği filtreler. Marka ve fiyat gibi iki özelliği birlikte filtrelemek için sorguyu kendiniz yazın:
+
 ```sql
-EXEC sp_GetDynamicData 'Products'
-EXEC sp_GetDynamicData @TableName = 'Products', @Where = "Price > 5000"
-EXEC sp_GetDynamicData @TableName = 'Products', @Where = "Stock < 50", @OrderBy = "ProductName ASC"
-EXEC sp_GetDynamicData @TableName = 'Products', @Where = "Brand = 'Apple' AND Price > 30000 AND Stock > 0", @OrderBy = "Price DESC, ProductName ASC"
-```
-![Veriler](docs/images/data.png)
-
-### 5. Tablo Yapısını Görüntüleme
-```sql
--- Products tablosunun yapısını getir
-EXEC sp_GetTableDesign 'Products'
-
--- Customers tablosunun yapısını getir
-EXEC sp_GetTableDesign 'Customers'
-```
-![Tablo Yapısı](docs/images/table_design.png)
-## Örnek Senaryolar
-
-### Ürünler Tablosu
-```sql
--- Ürünler tablosunu oluştur
-EXEC sp_CreateDynamicTable 'Products'
-
--- Kolonları ekle
-EXEC sp_AddDynamicColumn 'Products', 'ProductName', 'STRING', 1, 'Ürün adı'
-EXEC sp_AddDynamicColumn 'Products', 'Price', 'DECIMAL', 1, 'Fiyat'
-EXEC sp_AddDynamicColumn 'Products', 'Stock', 'INTEGER', 1, 'Stok'
-
--- Veri ekle
-EXEC sp_AddDynamicValue 'Products', 'ProductName', 1, 'iPhone 15 Pro'
-EXEC sp_AddDynamicValue 'Products', 'Price', 1, 64999.99
-EXEC sp_AddDynamicValue 'Products', 'Stock', 1, 100
+SELECT dv.RowId,
+       MAX(CASE WHEN dc.ColumnName = 'ProductName' THEN dv.StringValue END) AS ProductName,
+       MAX(CASE WHEN dc.ColumnName = 'Price' THEN dv.DecimalValue END) AS Price
+FROM DynamicTable t
+JOIN DynamicValue dv ON dv.TableId = t.TableId AND dv.IsActive = 1
+JOIN DynamicColumn dc ON dc.ColumnId = dv.ColumnId
+WHERE t.TableName = 'Products'
+GROUP BY dv.RowId
+HAVING MAX(CASE WHEN dc.ColumnName = 'Brand' THEN dv.StringValue END) = 'Apple'
+   AND MAX(CASE WHEN dc.ColumnName = 'Price' THEN dv.DecimalValue END) > 30000
+ORDER BY Price DESC;
 ```
 
-### Müşteriler Tablosu
-```sql
--- Müşteriler tablosunu oluştur
-EXEC sp_CreateDynamicTable 'Customers'
+> ⚠️ `@Where` ve `@OrderBy` SQL metnine olduğu gibi eklenir. Kullanıcıdan gelen değeri bu parametrelere vermeyin.
 
--- Kolonları ekle
-EXEC sp_AddDynamicColumn 'Customers', 'FirstName', 'STRING', 1, 'Ad'
-EXEC sp_AddDynamicColumn 'Customers', 'LastName', 'STRING', 1, 'Soyad'
-EXEC sp_AddDynamicColumn 'Customers', 'Email', 'STRING', 1, 'E-posta'
-```
+![Örnek veriler](docs/images/data.png)
 
 ## Prosedürler
 
-| Prosedür | Açıklama | Örnek Kullanım |
-|----------|----------|----------------|
-| sp_CreateDynamicTable | Yeni tablo oluşturur | `EXEC sp_CreateDynamicTable 'Products'` |
-| sp_AddDynamicColumn | Kolonu ekler | `EXEC sp_AddDynamicColumn 'Products', 'Price', 'DECIMAL', 1` |
-| sp_AddDynamicValue | Veri ekler | `EXEC sp_AddDynamicValue 'Products', 'Price', 1, 999.99` |
-| sp_GetDynamicData | Verileri sorgular | `EXEC sp_GetDynamicData 'Products'` |
-| sp_GetTableDesign | Tablo yapısını gösterir | `EXEC sp_GetTableDesign 'Products'` |
+| Prosedür | Ne yapar? | Örnek |
+|---|---|---|
+| `sp_CreateDynamicTable` | Yeni tablo tanımlar | `EXEC sp_CreateDynamicTable 'Products'` |
+| `sp_AddDynamicColumn` | Kolon ekler | `EXEC sp_AddDynamicColumn 'Products', 'Price', 'DECIMAL', 1, 'Fiyat'` |
+| `sp_AddDynamicValue` | Değer yazar | `EXEC sp_AddDynamicValue 'Products', 'Price', 1, 64999.99` |
+| `sp_GetDynamicData` | Verileri tablo gibi getirir | `EXEC sp_GetDynamicData 'Products'` |
+| `sp_GetTableDesign` | Tablonun yapısını gösterir | `EXEC sp_GetTableDesign 'Products'` |
 
-## Performans Optimizasyonları
+![Tablo yapısı](docs/images/table_design.png)
 
-1. **İndeksler**
-- Her tabloda filtered index'ler kullanılmıştır
-- IsActive = 1 koşulu için optimize edilmiştir
-- Sık kullanılan sorgular için covering index'ler eklenmiştir
+## Performans
 
-2. **Trigger'lar**
-- UpdateDate alanları otomatik güncellenir
-- SET NOCOUNT ON ile performans iyileştirilmiştir
+Aynı yapıya 10'dan 500'e kadar küçük tablo koyup 200 satırlık bir listenin okunma süresini ölçtük.
 
-3. **Constraints**
-- Veri bütünlüğü için foreign key'ler eklenmiştir
-- UNIQUE constraint'ler ile tekrar eden kayıtlar engellenmiştir
+![SQL Server'da indeks karşılaştırması](docs/images/sqlserver-indeks.png)
+
+| Tablo sayısı | 10 | 100 | 200 | 500 |
+|---|---|---|---|---|
+| İlk indeks | 2,9 ms | 9,6 ms | 16,1 ms | 3,6 ms |
+| Şu anki indeks | 2,7 ms | 3,4 ms | 3,5 ms | 3,4 ms |
+| Şu anki indeks ve `NVARCHAR(4000)` | 2,4 ms | 2,5 ms | 2,2 ms | 2,3 ms |
+| Klasik tablo | 0,2 ms | 0,2 ms | 0,2 ms | 0,1 ms |
+
+Grafikteki "yeni indeks" çizgisi son EAV satırına, yani `StringValue` alanının da `NVARCHAR(4000)` yapıldığı duruma ait. 4.000 karakterden uzun metin saklamıyorsanız siz de değiştirebilirsiniz:
+
+```sql
+DROP INDEX IX_DynamicValue_TableId ON DynamicValue;
+DROP INDEX IX_DynamicValue_ColumnId ON DynamicValue;
+
+ALTER TABLE DynamicValue ALTER COLUMN StringValue NVARCHAR(4000) NULL;
+
+CREATE INDEX IX_DynamicValue_TableId
+    ON DynamicValue(TableId, RowId, ColumnId)
+    INCLUDE (StringValue, IntegerValue, DecimalValue, DateValue, IsActive);
+CREATE INDEX IX_DynamicValue_ColumnId
+    ON DynamicValue(ColumnId)
+    INCLUDE (StringValue, DecimalValue, IntegerValue, DateValue, IsActive);
+```
+
+Tek bir tablo 5.000 satıra ulaştığında bu değişiklik listeyi 275 ms'den 33 ms'ye indirdi.
+
+Ölçümü SQL Server 2022 ile, bir MacBook'ta Docker içinde öykünmeyle yaptık. Kendi sunucunuzda süreler farklı çıkar, satırları birbirine göre okuyun.
+
+### Büyük veride neden yavaşlıyor?
+
+Marka bir satırda, fiyat başka bir satırda durduğu için veritabanı ikisini kapsayan bir indeks kullanamaz. Aşağıdaki animasyon 100 bin üründe aynı filtrenin iki yapıda nasıl çalıştığını gösteriyor. Sayfa sayıları PostgreSQL ölçümünden.
+
+![Klasik tablo ve EAV aynı filtreyi nasıl çalıştırıyor](docs/images/buyuk-veri-filtre.gif)
+
+## Yazılar
+
+- [500 Küçük Tabloyu 3 Tabloda Toplamak: EAV Ne Kadar Yavaşlatıyor?](https://medium.com/p/7f72b162c8aa) (Aralık 2026)
+- [Veritabanında Entity Attribute Value (EAV) / Dynamic Table Structure (DTS)](https://medium.com/p/e854da11c90c) (Ocak 2025)
 
 ## Lisans
-MIT License - Detaylar için [LICENSE](LICENSE) dosyasına bakın.
+
+MIT License. Ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.
