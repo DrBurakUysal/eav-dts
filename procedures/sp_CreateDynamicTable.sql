@@ -55,7 +55,7 @@ BEGIN
         BEGIN
             UPDATE DynamicTable 
             SET IsActive = 1,
-                ModifiedDate = GETDATE()
+                UpdateDate = GETDATE()
             WHERE TableName = @TableName
             
             PRINT 'Tablo yeniden aktifleştirildi: ' + @TableName
