@@ -64,7 +64,7 @@ BEGIN
 END
 
 -- Test sorgusu
-EXEC sp_ViewDynamicTable 'Products'
+EXEC sp_GetDynamicData 'Products'
 
 -- Products tablosunun yapısını getir
 EXEC sp_GetTableDesign 'Products'
