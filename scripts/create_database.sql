@@ -72,7 +72,7 @@ BEGIN
     );
     
     -- İndeksler
-    CREATE INDEX IX_DynamicValue_TableId ON DynamicValue(TableId, RowId) INCLUDE (ColumnId, IsActive);
+    CREATE INDEX IX_DynamicValue_TableId ON DynamicValue(TableId, RowId, ColumnId) INCLUDE (StringValue, IntegerValue, DecimalValue, DateValue, IsActive);
     CREATE INDEX IX_DynamicValue_ColumnId ON DynamicValue(ColumnId) INCLUDE (StringValue, DecimalValue, IntegerValue, DateValue, IsActive);
     CREATE UNIQUE INDEX IX_DynamicValue_Unique ON DynamicValue(TableId, ColumnId, RowId) WHERE IsActive = 1;
     
